@@ -1014,6 +1014,10 @@
     .gantt-bar-short{display:inline;}
     .cal-grid, .gantt-dow-row, .gantt-week{gap:3px;}
   }
+  .holiday-etc-box{margin-top:12px;padding:10px;border:1px dashed var(--leave);border-radius:10px;background:var(--leave-soft);}
+  .holiday-etc-title{font-size:12px;font-weight:700;margin-bottom:6px;}
+  .holiday-etc-title small{font-weight:400;color:var(--ink-faint);}
+  .holiday-etc-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
 </style>
 </head>
 <body>
@@ -1021,7 +1025,7 @@
 
 <script>
 (function(){
-  const APP_BUILD = '2026.10.07-u'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
+  const APP_BUILD = '2026.12.08-c'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
   const STORAGE_KEY = 'promo-tracker-items';
   const CHANNELS_KEY = 'promo-tracker-channels';
   const CHANNELS_ENDED_KEY = 'promo-tracker-channels-ended';
@@ -1277,6 +1281,22 @@
     persist();
     selectedIds.clear();
     render();
+  }
+  // 선정 결과(선정/미선정/선정대기) 일괄 표시 — 제출완료가 아닌 건은 제출완료로 같이 올림(선정은 제출한 건에만 있는 값)
+  function bulkSetSelection(value){
+    let n = 0;
+    selectedIds.forEach(id => {
+      const item = items.find(i => i.id === id);
+      if(!item) return;
+      if(item.status !== 'submitted'){ applyStatusChoice(item, 'submitted'); item.needsRecheck = false; }
+      item.selection = value;
+      if(value === 'pending') ensureSelectionReminder(item);
+      n++;
+    });
+    persist();
+    selectedIds.clear();
+    render();
+    showToast(`${n}건 ${value === 'selected' ? '선정' : value === 'rejected' ? '미선정' : '선정대기'}으로 표시했어요`);
   }
   function bulkDelete(){
     if(selectedIds.size === 0) return;
@@ -2143,7 +2163,7 @@
         const inShownMonth = t.getFullYear() === journalCalendarMonth.getFullYear() && t.getMonth() === journalCalendarMonth.getMonth();
         start = end = inShownMonth ? todayISO() : toISO(new Date(journalCalendarMonth.getFullYear(), journalCalendarMonth.getMonth(), 1));
       }
-      holidayRange = { start, end, skip:true };
+      holidayRange = { start, end, skip:true, reason:'' };
     }
     journalHolidayPickerOpen = !journalHolidayPickerOpen;
     render();
@@ -2828,6 +2848,20 @@
   async function persistEndedChannels(){
     try{ await AppStorage.set(CHANNELS_ENDED_KEY, JSON.stringify(endedChannels), false); }catch(e){}
   }
+  const AUTO_MISS_DAYS = 7;
+  function autoMissStaleItems(){
+    const c = new Date(); c.setDate(c.getDate() - AUTO_MISS_DAYS);
+    const cutoff = toISO(c);
+    let n = 0;
+    items.forEach(it => {
+      if(it.calendarOnly || !it.deadline) return;
+      if((it.status || 'pending') !== 'pending') return;
+      if(it.deadline >= cutoff) return;
+      it.status = 'missed'; delete it.drafted; it.needsRecheck = false; it.autoMissed = true; n++;
+    });
+    if(n) persist();
+    return n;
+  }
   async function loadItems(){
     // 5개 파일을 순서대로 하나씩 기다리는 대신 한 번에 같이 요청 — 로딩 시간이 5배 가까이 줄어듦
     const [itemsRes, chRes, ecRes, jRes, jtRes] = await Promise.all([
@@ -2875,6 +2909,9 @@
     if(migrateChannelAliases()){
       persist(); persistManagedChannels(); persistEndedChannels();
     }
+    // 마감 후 일주일 넘게 제출 처리가 안 된 대기중(작성완료 포함) 건은 자동으로 '미제출' 처리 — 지난 마감 리마인더가 계속 쌓이는 걸 막음
+    const staleN = autoMissStaleItems();
+    if(staleN) setTimeout(() => showToast(`마감 일주일 지난 미완료 ${staleN}건을 미제출로 정리했어요`), 400);
     // 구버전(날짜별 issues/todo 텍스트 배열)이 남아있으면 1회성 태스크로 옮겨줌 (하위호환)
     let migrated = false;
     Object.keys(journalEntries).forEach(dateKey => {
@@ -3012,13 +3049,13 @@
   // 연차/공휴일 표시 — journalEntries에 날짜별로 같이 저장(새 저장소 안 만들고 기존 구조에 얹음)
   const HOLIDAY_TYPE_LABELS = {
     annual: '연차', half_am: '오전반차', half_pm: '오후반차',
-    quarter_am: '오전반반차', quarter_pm: '오후반반차'
+    quarter_am: '오전반반차', quarter_pm: '오후반반차', etc: '기타'
   };
   // 하루치 근무 상태 저장. 근무일('')은 자동 공휴일이 있는 날엔 "출근함"(null)으로 덮어쓰고, 없는 날엔 그냥 지움
-  function setHolidayForDate(jd, type){
+  function setHolidayForDate(jd, type, reason){
     const entry = getJournalEntry(jd);
     if(type){
-      entry.holiday = { type, label: HOLIDAY_TYPE_LABELS[type] || (KOREAN_HOLIDAYS_2026[jd] || '공휴일') };
+      entry.holiday = { type, label: (type === 'etc' && reason) ? reason : (HOLIDAY_TYPE_LABELS[type] || (KOREAN_HOLIDAYS_2026[jd] || '공휴일')) };
     }else if(KOREAN_HOLIDAYS_2026[jd]){
       entry.holiday = null;
     }else{
@@ -3054,13 +3091,14 @@
   function setHolidayRangeStart(v){ if(!v) return; holidayRange.start = v; if(holidayRange.end < v) holidayRange.end = v; render(); }
   function setHolidayRangeEnd(v){ if(!v) return; holidayRange.end = v; if(holidayRange.start > v) holidayRange.start = v; render(); }
   function toggleHolidaySkip(){ holidayRange.skip = !holidayRange.skip; render(); }
-  function applyJournalHolidayRange(type){
+  function applyJournalHolidayRange(type, reasonArg){
     const plan = planHolidayRange();
     if(!plan.targets.length){ showToast('적용할 날짜가 없어요 (모두 주말·공휴일)'); return; }
-    plan.targets.forEach(ds => setHolidayForDate(ds, type));
+    const reason = type === 'etc' ? String(reasonArg !== undefined ? reasonArg : (holidayRange.reason || '')).trim().slice(0, 30) : '';
+    plan.targets.forEach(ds => setHolidayForDate(ds, type, reason));
     persistJournal();
     journalHolidayPickerOpen = false;
-    const label = type ? HOLIDAY_TYPE_LABELS[type] : '근무일';
+    const label = type ? (reason || HOLIDAY_TYPE_LABELS[type]) : '근무일';
     const span = plan.multi ? `${holidayShortDate(holidayRange.start)} ~ ${holidayShortDate(holidayRange.end)}` : holidayShortDate(holidayRange.start);
     showToast(`${label} 지정: ${span}${plan.multi ? ` · ${plan.targets.length}일` : ''}${plan.skipped.length ? ` (주말·공휴일 ${plan.skipped.length}일 제외)` : ''}`);
   }
@@ -3082,8 +3120,11 @@
     { value:'half_am', icon:'🌤️', label:'오전반차' },
     { value:'half_pm', icon:'🌥️', label:'오후반차' },
     { value:'quarter_am', icon:'⏱️', label:'오전반반차' },
-    { value:'quarter_pm', icon:'⏱️', label:'오후반반차' }
+    { value:'quarter_pm', icon:'⏱️', label:'오후반반차' },
+    { value:'etc', icon:'📝', label:'기타' }
   ];
+  function setHolidayReason(v){ holidayRange.reason = v; } // 입력 중엔 다시 그리지 않음(커서 유지)
+  const HOLIDAY_ETC_CHIPS = ['병가','장기근속휴가','경조사휴가','공가','대체휴무'];
   function renderJournalHolidayButton(label){
     return `<div class="journal-holiday-wrap">
       <button type="button" class="btn btn-ghost journal-holiday-btn" onclick="event.stopPropagation();App.toggleJournalHolidayPicker()" title="연차·반차 등 근무 상태 지정 (여러 날 한 번에도 가능)">${label} ▾</button>
@@ -3115,6 +3156,11 @@
           ` : '')}
           <div class="journal-holiday-pills" style="grid-template-columns:repeat(3, 1fr);">
             ${HOLIDAY_PICKER_OPTS.map(o => `<span class="journal-holiday-pill ${activeValue !== null && o.value===activeValue?'active':''}" onclick="App.applyJournalHolidayRange('${o.value}')">${o.icon} ${o.label}</span>`).join('')}
+          </div>
+          <div class="holiday-etc-box">
+            <div class="holiday-etc-title">📝 기타 사유 <small>(병가·장기근속휴가처럼 드문 경우 — 하루 종일 쉬는 날로 처리돼요)</small></div>
+            <input type="text" class="memo-date-input" style="width:100%;" maxlength="30" placeholder="사유 직접 입력 후 아래 '기타' 누르기" value="${escapeHtml(r.reason || ((eff && eff.type === 'etc' && !plan.multi) ? (eff.label || '') : ''))}" oninput="App.setHolidayReason(this.value)" />
+            <div class="holiday-etc-chips">${HOLIDAY_ETC_CHIPS.map(c => `<span class="journal-holiday-pill" onclick="App.applyJournalHolidayRange('etc','${c}')">${c}</span>`).join('')}</div>
           </div>
           ${hasManual ? `<button type="button" class="holiday-reset" onclick="App.resetJournalHolidayAuto()">↺ 직접 지정한 것 지우고 자동 설정으로</button>` : ''}
           <button type="button" class="btn btn-ghost" style="width:100%;margin-top:14px;" onclick="App.toggleJournalHolidayPicker()">닫기</button>
@@ -3193,7 +3239,7 @@
     // 안 뜨게 함 — 반복 업무든 이월되는 일반 할일이든 마찬가지(주말 이월 제외 로직과 같은 방식).
     // 반차/반반차처럼 하루 중 일부만 쉬는 건 겹치는 시간 계산이 복잡해서 여기서는 제외 안 함
     const holidayCheck = getEffectiveHoliday(jd);
-    if(holidayCheck && (holidayCheck.type === 'annual' || holidayCheck.type === 'public') && jd !== task.createdDate){
+    if(holidayCheck && (holidayCheck.type === 'annual' || holidayCheck.type === 'etc' || holidayCheck.type === 'public') && jd !== task.createdDate){
       return false;
     }
     // 프로모션에 연결된 리마인더(마감/선정확인/세팅)는 "해결될 때까지 계속" 뜨는 항목이라 지난 날짜엔 계속 남아있지만,
@@ -3681,8 +3727,8 @@
       `;
     }
     const holidayInfo2 = getEffectiveHoliday(jd);
-    const dimAM = !!(holidayInfo2 && ['annual','public','half_am'].includes(holidayInfo2.type));
-    const dimPM = !!(holidayInfo2 && ['annual','public','half_pm'].includes(holidayInfo2.type));
+    const dimAM = !!(holidayInfo2 && ['annual','etc','public','half_am'].includes(holidayInfo2.type));
+    const dimPM = !!(holidayInfo2 && ['annual','etc','public','half_pm'].includes(holidayInfo2.type));
     // 일정이 하나도 없는 주말도 회색(연한 톤). 주말에 일정을 잡아둔 날은 평소 색 그대로
     const jdDow = new Date(jd + 'T00:00:00').getDay();
     const quietWeekend = (jdDow === 0 || jdDow === 6) && !holidayInfo2 && !packed.length;
@@ -3703,13 +3749,18 @@
   // 프로모션 연결 리마인더 등)를 요일별로 보여줌. 예전엔 일별 화면으로 가거나 아래 "이번주 목록"을 펼쳐야만 보였음
   function weekAllDayTasks(dateStr){
     const drawnAsBlock = new Set(buildDayBlocks(dateStr).map(b => b.task.id)); // 마감 시각이 있어서 ⏰ 블록으로 이미 그려지는 리마인더 등 — 띠에 또 올리면 같은 게 두 번 나옴
-    return [...tasksForDate(dateStr, 'todo'), ...tasksForDate(dateStr, 'issue')]
+    const baseTasks = [...tasksForDate(dateStr, 'todo'), ...tasksForDate(dateStr, 'issue')];
+    // 프로모션 마감은 업무일지로 "가져오기"를 하지 않았거나 아직 오지 않은 날짜여도 주별에 바로 보이게 — 이미 리마인더로 보이는 프로모션은 중복 제외
+    const coveredItemIds = new Set(baseTasks.filter(t => t.linkedItemId && (t.linkedType === 'deadline' || t.linkedType === 'overdue')).map(t => t.linkedItemId));
+    const promoChips = items.filter(it => !it.calendarOnly && (it.status || 'pending') === 'pending' && it.deadline === dateStr && !coveredItemIds.has(it.id))
+      .map(it => ({ id:'vp_' + it.id, text: it.title || it.content || '', linkedItemId: it.id, linkedType:'deadline', virtual:true, starred: !!it.starred, time:'' }));
+    return [...baseTasks, ...promoChips]
       .filter(t => timeToMinutes(t.time) === null && !drawnAsBlock.has(t.id))
       .sort((a, b) => (b.starred ? 1 : 0) - (a.starred ? 1 : 0)); // ⭐중요한 건 위로
   }
   function weekAllDayChipHtml(t, dateStr){
     const linkedItem = t.linkedItemId ? items.find(i => i.id === t.linkedItemId) : null;
-    const label = linkedItem ? (linkTypeTag(t) + draftMark(linkedItem) + (linkedItem.title || linkedItem.content || t.text)) : (t.text || '(내용 없음)');
+    const label = linkedItem ? ((t.virtual ? '마감' + (linkedItem.deadlineTime ? ' ' + linkedItem.deadlineTime : '') + ' · ' : linkTypeTag(t)) + draftMark(linkedItem) + (linkedItem.title || linkedItem.content || t.text)) : (t.text || '(내용 없음)');
     const carried = !t.recurrence && !!t.createdDate && t.createdDate < dateStr; // 며칠 전에 만들어져 안 끝난 채로 넘어온 업무
     const mark = t.recurrence ? '🔁' : (carried ? '↪' : (linkedItem ? '🎯' : journalTaskKindIcon(t)));
     const note = t.recurrence ? '반복 업무' : (carried ? `${t.createdDate.slice(5).replace('-', '/')}부터 이월` : (linkedItem ? '프로모션 일정' : '시각 미정'));
@@ -3797,10 +3848,10 @@
       const isWeekendCol = d.getDay() === 0 || d.getDay() === 6;
       const holidayColInfo = getEffectiveHoliday(dateStr);
       const isHolidayCol = !!holidayColInfo;
-      const holidayColIcon = holidayColInfo ? ({annual:'🏖️', half_am:'🌤️', half_pm:'🌥️', quarter_am:'⏱️', quarter_pm:'⏱️', public:'🎌'}[holidayColInfo.type] || '🎌') : '';
+      const holidayColIcon = holidayColInfo ? ({annual:'🏖️', half_am:'🌤️', half_pm:'🌥️', quarter_am:'⏱️', quarter_pm:'⏱️', etc:'📝', public:'🎌'}[holidayColInfo.type] || '🎌') : '';
       // 쉬는 날: 연차·공휴일은 칸 전체를 회색으로, 일정이 하나도 없는 주말은 연한 회색. 반차는 해당 시간대(오전 ~14:00 / 오후 14:00~)만 회색 띠
       const hType = holidayColInfo && holidayColInfo.type;
-      const dayoffClass = (hType === 'annual' || hType === 'public') ? 'is-dayoff'
+      const dayoffClass = (hType === 'annual' || hType === 'etc' || hType === 'public') ? 'is-dayoff'
         : ((isWeekendCol && !holidayColInfo && !packed.length) ? 'is-dayoff is-dayoff-soft' : '');
       const halfDayBand = (hType === 'half_am' || hType === 'half_pm')
         ? (hType === 'half_am' ? [TIME_GRID_START_MIN, 14 * 60] : [14 * 60, TIME_GRID_END_MIN]) : null;
@@ -4633,7 +4684,7 @@
   function openAddModal(){
     closeOtherBigPopups('modal');
     modalState = {
-      mode:'add', tab: AppStorage.hasNative() ? 'paste' : 'manual', editId:null,
+      mode:'add', tab: 'paste', editId:null,
       form:{channel:'', title:'', period:'', content:'', deadline:'', deadlineTime:'', status:'pending', notes:'', coupon:'', needsRecheck:false, setupTasks:[], setupType:'', setupDeadline:'', selection:'pending', assignee:'', starred:false},
       pasteText:'', pastedImages:[], reviewItems:null, reviewTasks:null, parsing:false, parseError:'', detailsExpanded:false
     };
@@ -4993,7 +5044,99 @@
     render();
   }
 
+
+  // ── 간이 붙여넣기 분석(AI 없이 브라우저에서만 처리) — 배포 사이트에서 JSON 없이 공지 텍스트만 붙여넣어 초안을 만들어줌 ──
+  function localParseDates(str){
+    const now = new Date(); const out = [];
+    const mk = (y, m, d) => {
+      if(m < 1 || m > 12 || d < 1 || d > 31) return null;
+      if(!y){ y = now.getFullYear(); const c = new Date(y, m-1, d); if(c < new Date(now.getFullYear(), now.getMonth(), now.getDate() - 180)) y++; }
+      return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    };
+    const re = /(?:(20\d{2})\s*[.\-\/년]\s*)?(\d{1,2})\s*(?:[.\/월]|-)\s*(\d{1,2})\s*일?/g;
+    let m;
+    while((m = re.exec(str))){
+      const iso = mk(m[1] ? +m[1] : 0, +m[2], +m[3]);
+      if(iso) out.push({ iso, idx: m.index, end: m.index + m[0].length });
+    }
+    return out;
+  }
+  function localParseTime(str){
+    let m = str.match(/(오전|오후)?\s*(\d{1,2})\s*:\s*(\d{2})/);
+    let ap = null, h, mi;
+    if(m){ ap = m[1]; h = +m[2]; mi = +m[3]; }
+    else{
+      m = str.match(/(오전|오후)?\s*(\d{1,2})\s*시\s*(반|\d{1,2}\s*분)?/);
+      if(!m) return '';
+      ap = m[1]; h = +m[2]; mi = m[3] ? (m[3] === '반' ? 30 : parseInt(m[3], 10)) : 0;
+    }
+    if(ap === '오후' && h < 12) h += 12;
+    if(ap === '오전' && h === 12) h = 0;
+    if(h > 23 || mi > 59) return '';
+    return `${String(h).padStart(2,'0')}:${String(mi).padStart(2,'0')}`;
+  }
+  function localParsePromoText(text){
+    const known = [...new Set([...(managedChannels||[]), ...(endedChannels||[]), ...Object.values(CHANNEL_ALIASES)])].filter(Boolean).sort((a,b) => b.length - a.length);
+    const aliasKeys = Object.keys(CHANNEL_ALIASES);
+    const findChannel = (str) => {
+      const flat = str.replace(/[\s_\-]+/g, '').toLowerCase();
+      const hit = known.find(c => flat.includes(c.replace(/[\s_\-]+/g, '').toLowerCase()));
+      if(hit) return hit;
+      const a = aliasKeys.find(k => flat.includes(k));
+      return a ? CHANNEL_ALIASES[a] : '';
+    };
+    const norm = text.replace(/\r/g, '').trim();
+    const globalChannel = findChannel(norm);
+    let blocks = norm.split(/\n\s*\n+/).map(b => b.trim()).filter(Boolean);
+    // 한 덩어리 안에 [코드] 로 시작하는 줄이 여러 개면 줄마다 별도 프로모션으로
+    blocks = blocks.flatMap(b => {
+      const ls = b.split('\n').filter(l => l.trim());
+      return ls.filter(l => /^\s*[\[\(]?[A-Za-z0-9]{3,}[\]\)]/.test(l)).length >= 2 ? ls : [b];
+    });
+    const rows = [];
+    blocks.forEach(b => {
+      const lines = b.split('\n').map(l => l.trim()).filter(Boolean);
+      const dl = lines.find(l => /(마감|제출|등록|접수|지원|회신)/.test(l) && localParseDates(l).length);
+      const periodLine = lines.find(l => l !== dl && /(기간|진행|행사|운영|오픈)/.test(l) && localParseDates(l).length) || lines.find(l => l !== dl && localParseDates(l).length >= 2);
+      if(!dl && !periodLine && !globalChannel && lines.length < 2) return; // 프로모션 단서가 전혀 없는 한 줄은 건너뜀
+      let deadline = '', deadlineTime = '';
+      if(dl){
+        const ds = localParseDates(dl);
+        const after = ds.find(d => /(마감|제출|등록|접수|지원|회신)/.test(dl.slice(Math.max(0, d.idx - 12), d.end + 12)));
+        deadline = (after || ds[ds.length - 1]).iso;
+        deadlineTime = localParseTime(dl.slice(ds[0].idx));
+      }
+      let period = '';
+      if(periodLine){
+        const ds = localParseDates(periodLine);
+        const md = d => d.iso.slice(5).replace('-', '/').replace(/^0/, '').replace('/0', '/');
+        period = ds.length >= 2 ? `${md(ds[0])} ~ ${md(ds[ds.length-1])}` : md(ds[0]);
+      }
+      let titleLine = lines.find(l => l !== dl && l !== periodLine && !/^(제출|마감|기간|채널|담당)\s*[:：]/.test(l)) || lines[0];
+      titleLine = titleLine.replace(/^[\-\*•·▶▷■□●○\d\.\)]+\s*/, '').replace(/^(제목|프로모션명|행사명)\s*[:：]\s*/, '').slice(0, 80);
+      rows.push({
+        channel: findChannel(b) || globalChannel,
+        title: titleLine, period,
+        content: b.slice(0, 400),
+        deadline, deadlineTime,
+        notes: '', coupon: '', needsRecheck: !deadline, status: 'pending', setupType: ''
+      });
+    });
+    return rows;
+  }
+  function parsePastedTextLocal(){
+    const text = (modalState.pasteText || '').trim();
+    if(!text){ modalState.parseError = '붙여넣을 텍스트를 먼저 입력해주세요.'; render(); return; }
+    const rows = localParsePromoText(text);
+    if(!rows.length){ modalState.parseError = '프로모션으로 보이는 내용을 못 찾았어요. 채널명이나 마감 날짜가 들어있는지 확인해주세요.'; render(); return; }
+    modalState.reviewItems = rows;
+    modalState.reviewTasks = [];
+    modalState.tab = 'review';
+    modalState.parseError = '';
+    render();
+  }
   async function parsePastedText(){
+    if(!AppStorage.hasNative()) return parsePastedTextLocal(); // 배포 사이트: AI 대신 간이 분석
     let text = modalState.pasteText.trim();
     const images = modalState.pastedImages || [];
     if(!text && images.length === 0){
@@ -5810,7 +5953,7 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
     const todayHoliday = getEffectiveHoliday(todayISO());
     html += `
       <div class="stats-row">
-        ${todayHoliday ? `<div class="stat-card stat-card-clickable stat-card-holiday" onclick="App.journalGoToday();App.setMainTab('journal');"><div class="stat-num">${todayHoliday.type==='annual'?'🏖️':'🎌'}</div><div class="stat-label">오늘 ${escapeHtml(todayHoliday.label)}</div></div>` : ''}
+        ${todayHoliday ? `<div class="stat-card stat-card-clickable stat-card-holiday" onclick="App.journalGoToday();App.setMainTab('journal');"><div class="stat-num">${todayHoliday.type==='annual'?'🏖️':todayHoliday.type==='etc'?'📝':'🎌'}</div><div class="stat-label">오늘 ${escapeHtml(todayHoliday.label)}</div></div>` : ''}
         <div class="stat-card stat-card-clickable" onclick="App.jumpToThisWeek()"><div class="stat-num">${thisWeekCount}</div><div class="stat-label">이번주 마감</div></div>
         <div class="stat-card stat-card-clickable" onclick="App.jumpToThisMonth()"><div class="stat-num">${thisMonthCount}</div><div class="stat-label">이번달 마감</div></div>
         <div class="stat-card stat-card-clickable ${overdueCount>0?'stat-card-alert':''}" onclick="App.jumpToOverdue()"><div class="stat-num">${overdueCount}</div><div class="stat-label">지난 마감 미완료</div></div>
@@ -6297,6 +6440,10 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
               <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetStatus('pending')">대기중</button>
               <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetStatus('drafted')" title="제안서는 다 썼고 제출만 남은 상태(마감은 그대로 제출 전으로 집계돼요)">✍️ 작성완료</button>
               <span class="bulk-sep"></span>
+              <button class="bulk-btn bulk-btn-submitted" onclick="App.bulkSetSelection('selected')" title="제출완료 + 선정됨으로 표시">🎉 선정</button>
+              <button class="bulk-btn bulk-btn-missed" onclick="App.bulkSetSelection('rejected')" title="제출완료 + 미선정으로 표시">미선정</button>
+              <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetSelection('pending')" title="제출완료 + 선정 결과 대기로 표시">⏳ 선정대기</button>
+              <span class="bulk-sep"></span>
               <button class="bulk-btn bulk-btn-delete" onclick="App.bulkDelete()">🗑 삭제</button>
               <button class="bulk-btn bulk-btn-clear" onclick="App.clearSelection()">해제</button>
             </div>
@@ -6689,6 +6836,7 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
         { value:'half_pm', icon:'🌥️', label:'오후반차' },
         { value:'quarter_am', icon:'⏱️', label:'오전반반차' },
         { value:'quarter_pm', icon:'⏱️', label:'오후반반차' },
+        { value:'etc', icon:'📝', label:'기타' },
         { value:'public', icon:'🎌', label:'공휴일' }
       ];
       const currentHolidayOpt = HOLIDAY_OPTS.find(o => o.value === (holidayInfo ? holidayInfo.type : '')) || HOLIDAY_OPTS[0];
@@ -6698,7 +6846,7 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
         <div class="journal-date ${dObj.getDay()===0?'is-sunday':''} ${dObj.getDay()===6?'is-saturday':''}" style="cursor:pointer;" onclick="App.toggleJournalDatePicker()" title="날짜로 바로 이동">${dateLabel}</div>
         <button class="icon-btn" onclick="App.journalShiftDay(1)">›</button>
         <button class="btn btn-ghost journal-today-btn ${isToday?'is-current':''}" onclick="${isToday ? '' : "App.journalGoToday()"}">오늘</button>
-        ${renderJournalHolidayButton(`${currentHolidayOpt.icon} ${(holidayInfo && holidayInfo.type==='public' && holidayInfo.label) ? escapeHtml(holidayInfo.label) : currentHolidayOpt.label}`)}
+        ${renderJournalHolidayButton(`${currentHolidayOpt.icon} ${(holidayInfo && (holidayInfo.type==='public' || holidayInfo.type==='etc') && holidayInfo.label) ? escapeHtml(holidayInfo.label) : currentHolidayOpt.label}`)}
         ${journalDatePickerOpen ? renderMiniDatePicker() : ''}
       </div>`;
       if(journalHolidayPickerOpen) html += renderJournalHolidayModal();
@@ -6848,7 +6996,7 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
       if(modalState.mode === 'add' && modalState.tab !== 'review'){
         html += `
           <div class="tabs">
-            ${AppStorage.hasNative() ? `<div class="tab ${modalState.tab==='paste'?'active':''}" onclick="App.setTab('paste')">붙여넣기로 자동 정리</div>` : ''}
+            <div class="tab ${modalState.tab==='paste'?'active':''}" onclick="App.setTab('paste')">붙여넣기로 자동 정리</div>
             <div class="tab ${modalState.tab==='manual'?'active':''}" onclick="App.setTab('manual')">직접 입력</div>
             <div class="tab ${modalState.tab==='jsonImport'?'active':''}" onclick="App.setTab('jsonImport')">가져오기</div>
           </div>
@@ -6953,12 +7101,12 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
         const aiAvailable = AppStorage.hasNative();
         html += `
           ${!aiAvailable ? `
-            <div class="hint" style="background:var(--warn-soft);color:#8A5A12;padding:10px 12px;border-radius:8px;margin-bottom:12px;">
-              ⚠️ AI 자동분석은 Claude 아티팩트(대화창 안)에서만 작동해요. 여기(배포된 사이트)에서는 <b>"직접 입력"</b> 탭을 이용하시거나, Claude 대화창에서 정리한 내용을 백업으로 가져와주세요.
+            <div class="hint" style="background:var(--brand-soft);color:var(--brand);padding:10px 12px;border-radius:8px;margin-bottom:12px;">
+              💡 공지 텍스트를 붙여넣으면 채널·기간·마감일·시간을 찾아 <b>초안</b>을 만들어요. 다음 화면에서 확인·수정하고 저장하세요. (간이 분석이라 날짜가 애매한 건 비워둘 수 있어요)
             </div>
           ` : ''}
           <div class="field">
-            <label>${aiAvailable ? '뭐든 붙여넣으세요 (텍스트, 이미지, PDF 모두 가능)' : '텍스트를 붙여넣으세요 (자동분석은 아티팩트 전용)'}</label>
+            <label>${aiAvailable ? '뭐든 붙여넣으세요 (텍스트, 이미지, PDF 모두 가능)' : '공지 텍스트를 붙여넣으세요'}</label>
             <textarea id="pasteInput" placeholder="프로모션 공지, 할 일 메모, 회의 일정, 팔로우업 등 뭐든 섞어서 붙여넣으세요 — 알아서 구분해서 정리해요" oninput="App.updatePaste(this.value)" onpaste="App.handlePaste(event)">${escapeHtml(modalState.pasteText)}</textarea>
             <div class="attach-row">
               ${imgs.map((img, idx) => `
@@ -6982,7 +7130,7 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
           ${modalState.parseError ? `<div class="parse-error">${escapeHtml(modalState.parseError)}</div>` : ''}
           <div class="modal-footer">
             <button class="btn btn-ghost" onclick="App.closeModal()">취소</button>
-            <button class="btn btn-primary" ${modalState.parsing || !aiAvailable ?'disabled':''} onclick="App.parseNow()" title="${aiAvailable ? '' : 'Claude 아티팩트에서만 사용 가능해요'}">자동으로 채우기</button>
+            <button class="btn btn-primary" ${modalState.parsing ?'disabled':''} onclick="App.parseNow()">자동으로 채우기</button>
           </div>
         `;
       }else if(modalState.mode === 'add' && modalState.tab === 'jsonImport'){
@@ -7868,6 +8016,8 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
     toggleSelectItem,
     clearSelection,
     bulkSetStatus,
+    bulkSetSelection,
+    setHolidayReason,
     bulkDelete,
     openStorageSettings,
     closeStorageSettings,
