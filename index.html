@@ -128,13 +128,13 @@
   .legend-info-wrap:hover .legend-tooltip, .legend-info-wrap:focus-within .legend-tooltip{display:flex;}
   .legend-tooltip-caption{font-size:11.5px;font-weight:700;color:var(--ink-faint);margin-bottom:2px;}
   .legend-tooltip div{display:flex;align-items:center;gap:7px;}
-  .stats-row{display:grid;grid-template-columns:repeat(auto-fit, minmax(110px, 1fr));gap:10px;margin:16px 0 20px;}
+  .stats-row{display:grid;grid-template-columns:repeat(auto-fit, minmax(104px, 1fr));gap:6px;margin:8px 0 10px;}
   .stat-card{
     background:var(--surface);border:1px solid var(--line);border-radius:12px;
-    padding:12px 18px;text-align:center;
+    padding:6px 8px;text-align:center;display:flex;align-items:center;justify-content:center;gap:6px;
   }
-  .stat-num{font-family:var(--mono);font-size:22px;font-weight:700;color:var(--ink);line-height:1.1;white-space:nowrap;}
-  .stat-label{font-size:11px;color:var(--ink-soft);margin-top:3px;white-space:nowrap;}
+  .stat-num{font-family:var(--mono);font-size:17px;font-weight:700;color:var(--ink);line-height:1.1;white-space:nowrap;}
+  .stat-label{font-size:11px;color:var(--ink-soft);margin-top:0;white-space:nowrap;}
   .stat-card-alert{border-color:var(--urgent);}
   .stat-card-holiday{background:#FDF2DC;border-color:#E8CE9A;}
   .stat-card-alert .stat-num{color:var(--urgent);}
@@ -996,8 +996,8 @@
     .card{flex-wrap:wrap;}
     .card-actions{margin-left:auto;}
     .stats-row{grid-template-columns:repeat(2, 1fr);}
-    .stat-card{padding:10px 8px;}
-    .stat-num{font-size:18px;}
+    .stat-card{padding:6px 6px;}
+    .stat-num{font-size:15px;}
     .stat-label{font-size:10px;}
     .main-tab{padding:9px 12px;font-size:12.5px;}
     .setup-mini-row{flex-wrap:wrap;row-gap:6px;}
@@ -1025,7 +1025,7 @@
 
 <script>
 (function(){
-  const APP_BUILD = '2026.12.08-c'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
+  const APP_BUILD = '2026.12.08-e'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
   const STORAGE_KEY = 'promo-tracker-items';
   const CHANNELS_KEY = 'promo-tracker-channels';
   const CHANNELS_ENDED_KEY = 'promo-tracker-channels-ended';
@@ -2064,7 +2064,7 @@
   function goHome(){
     mainTab = 'journal';
     journalDate = todayISO();
-    journalViewMode = 'day';
+    journalViewMode = 'week';
     activeFilter = '전체';
     searchQuery = '';
     recheckOnly = false;
@@ -2119,7 +2119,7 @@
   let journalDidDirty = false; // "오늘 한 일" 편집 중이라 아직 저장 버튼을 안 누른 상태인지
   let journalMemoDirty = false; // 할일 메모(제목/내용)에 저장 안 된 편집이 있는지
   let journalMemoIsNew = false; // 방금 만들어져서 아직 한 번도 저장 안 된 할일인지 (안 채우고 닫으면 그냥 없어지게)
-  let journalViewMode = 'day'; // 'day' | 'week' | 'month'
+  let journalViewMode = 'week'; // 'day' | 'week' | 'month'
   let journalWeekAnchor = calcWeekStart(new Date());
   let journalSearchQuery = '';
   let journalDoneExpanded = new Set(); // `${jd}|${category}` 형태로 저장
@@ -3754,11 +3754,22 @@
     const coveredItemIds = new Set(baseTasks.filter(t => t.linkedItemId && (t.linkedType === 'deadline' || t.linkedType === 'overdue')).map(t => t.linkedItemId));
     const promoChips = items.filter(it => !it.calendarOnly && (it.status || 'pending') === 'pending' && it.deadline === dateStr && !coveredItemIds.has(it.id))
       .map(it => ({ id:'vp_' + it.id, text: it.title || it.content || '', linkedItemId: it.id, linkedType:'deadline', virtual:true, starred: !!it.starred, time:'' }));
-    return [...baseTasks, ...promoChips]
+    const summaryChips = [];
+    if(dateStr === todayISO()){
+      const selN = items.filter(i => !i.calendarOnly && i.status === 'submitted' && i.selection === 'pending').length;
+      const setN = items.filter(isPrepping).length;
+      if(selN) summaryChips.push({ id:'vs_sel', summaryKind:'selection', text:`⏳ 선정 결과 대기 ${selN}건`, time:'', starred:false });
+      if(setN) summaryChips.push({ id:'vs_set', summaryKind:'setup', text:`🛠️ 세팅 준비 ${setN}건`, time:'', starred:false });
+    }
+    return [...summaryChips, ...baseTasks, ...promoChips]
       .filter(t => timeToMinutes(t.time) === null && !drawnAsBlock.has(t.id))
       .sort((a, b) => (b.starred ? 1 : 0) - (a.starred ? 1 : 0)); // ⭐중요한 건 위로
   }
   function weekAllDayChipHtml(t, dateStr){
+    if(t.summaryKind){
+      const act = t.summaryKind === 'selection' ? 'App.jumpToSelectionPending()' : 'App.jumpToSetup()';
+      return `<div class="time-grid-week-chip is-important" onclick="${act}" title="눌러서 목록에서 처리"><span class="time-grid-week-chip-text">${escapeHtml(t.text)}</span></div>`;
+    }
     const linkedItem = t.linkedItemId ? items.find(i => i.id === t.linkedItemId) : null;
     const label = linkedItem ? ((t.virtual ? '마감' + (linkedItem.deadlineTime ? ' ' + linkedItem.deadlineTime : '') + ' · ' : linkTypeTag(t)) + draftMark(linkedItem) + (linkedItem.title || linkedItem.content || t.text)) : (t.text || '(내용 없음)');
     const carried = !t.recurrence && !!t.createdDate && t.createdDate < dateStr; // 며칠 전에 만들어져 안 끝난 채로 넘어온 업무
@@ -5937,6 +5948,8 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
             <button class="btn btn-ghost btn-topbar" onclick="App.toggleTopMenu()" title="더보기">⋯${AppStorage.currentBackend()==='local' ? '<span class="top-menu-warn-dot"></span>' : ''}</button>
             ${topMenuOpen ? `
               <div class="top-menu-dropdown">
+                <button onclick="App.toggleTopMenu();App.setMainTab('dashboard')">📋 현황판</button>
+                <button onclick="App.toggleTopMenu();App.setMainTab('gantt')">📅 프로모션 캘린더 (진행기간)</button>
                 <button onclick="App.toggleTopMenu();App.openMonthlyReport()">📄 월간 보고서</button>
                 <button onclick="App.toggleTopMenu();App.openStorageSettings()">${AppStorage.currentBackend()==='github' ? '🔗 저장소 (연동됨)' : (AppStorage.hasNative() ? '⚙ 저장소' : '⚠ 저장소 (로컬 전용)')}</button>
                 <button onclick="App.toggleTopMenu();App.openChannelRename()">🏷️ 채널 정리</button>
@@ -5955,19 +5968,18 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
       <div class="stats-row">
         ${todayHoliday ? `<div class="stat-card stat-card-clickable stat-card-holiday" onclick="App.journalGoToday();App.setMainTab('journal');"><div class="stat-num">${todayHoliday.type==='annual'?'🏖️':todayHoliday.type==='etc'?'📝':'🎌'}</div><div class="stat-label">오늘 ${escapeHtml(todayHoliday.label)}</div></div>` : ''}
         <div class="stat-card stat-card-clickable" onclick="App.jumpToThisWeek()"><div class="stat-num">${thisWeekCount}</div><div class="stat-label">이번주 마감</div></div>
-        <div class="stat-card stat-card-clickable" onclick="App.jumpToThisMonth()"><div class="stat-num">${thisMonthCount}</div><div class="stat-label">이번달 마감</div></div>
         <div class="stat-card stat-card-clickable ${overdueCount>0?'stat-card-alert':''}" onclick="App.jumpToOverdue()"><div class="stat-num">${overdueCount}</div><div class="stat-label">지난 마감 미완료</div></div>
-        <div class="stat-card stat-card-clickable" onclick="App.jumpToRecheck()"><div class="stat-num">${recheckCount}</div><div class="stat-label">⚠️ 재확인 필요</div></div>
+        ${recheckCount>0 ? `<div class="stat-card stat-card-clickable" onclick="App.jumpToRecheck()"><div class="stat-num">${recheckCount}</div><div class="stat-label">⚠️ 재확인 필요</div></div>` : ''}
         <div class="stat-card stat-card-clickable ${selectionPendingCount>0?'stat-card-alert':''}" onclick="App.jumpToSelectionPending()"><div class="stat-num">${selectionPendingCount}</div><div class="stat-label">⏳ 선정 대기중</div></div>
-        <div class="stat-card stat-card-clickable ${setupPreppingCount>0?'stat-card-alert':''}" onclick="App.jumpToSetup()"><div class="stat-num">${setupPreppingCount}</div><div class="stat-label">🛠️ 세팅 준비</div></div>
+        ${setupPreppingCount>0 ? `<div class="stat-card stat-card-clickable stat-card-alert" onclick="App.jumpToSetup()"><div class="stat-num">${setupPreppingCount}</div><div class="stat-label">🛠️ 세팅 준비</div></div>` : ''}
       </div>
     `;
 
     html += `
       <div class="main-tabs">
-        <div class="main-tab ${mainTab==='dashboard'?'active':''}" onclick="App.setMainTab('dashboard')">📋 현황판</div>
+        ${mainTab==='dashboard' ? `<div class="main-tab active" onclick="App.setMainTab('dashboard')">📋 현황판</div>` : ''}
         <div class="main-tab ${mainTab==='journal'?'active':''}" onclick="App.setMainTab('journal')">📝 업무일지</div>
-        <div class="main-tab ${mainTab==='gantt'?'active':''}" onclick="App.setMainTab('gantt')" title="마감일이 아니라 프로모션 진행기간(시작~종료) 기준으로 막대를 보여줘요">📅 프로모션 캘린더 <span class="main-tab-sub">(진행기간)</span></div>
+        ${mainTab==='gantt' ? `<div class="main-tab active" onclick="App.setMainTab('gantt')" title="마감일이 아니라 프로모션 진행기간(시작~종료) 기준으로 막대를 보여줘요">📅 프로모션 캘린더 <span class="main-tab-sub">(진행기간)</span></div>` : ''}
         <div class="main-tab ${mainTab==='detail'?'active':''}" onclick="App.setMainTab('detail')" title="제출 마감일 기준으로 정리해서 보여줘요">📂 상세 프로모션 <span class="main-tab-sub">(마감일)</span></div>
       </div>
     `;
