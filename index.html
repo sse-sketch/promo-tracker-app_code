@@ -151,6 +151,14 @@
     box-shadow:0 8px 20px -14px rgba(35,46,41,0.3);
     position:sticky;top:8px;z-index:20;
   }
+  .bulk-bar-rows{flex-direction:column;align-items:stretch;gap:10px;position:static;}
+  .bulk-btn-sel-yes{background:#DCE8F7;color:#2F5F9E;}
+  .bulk-btn-sel-no{background:var(--surface-2);color:var(--ink-soft);}
+  .bulk-btn-sel-wait{background:transparent;color:#2F5F9E;box-shadow:inset 0 0 0 1.5px #9DB9E0;}
+  .bulk-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+  .bulk-row-head{justify-content:space-between;}
+  .bulk-row-label{width:92px;flex-shrink:0;font-size:12.5px;font-weight:700;color:var(--ink);display:flex;flex-direction:column;line-height:1.25;}
+  .bulk-row-label small{font-weight:400;font-size:10.5px;color:var(--ink-faint);}
   .bulk-count{color:var(--ink);font-size:13.5px;font-weight:700;flex-shrink:0;}
   .bulk-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
   .bulk-sep{width:1px;height:22px;background:var(--line);margin:0 2px;}
@@ -1025,7 +1033,7 @@
 
 <script>
 (function(){
-  const APP_BUILD = '2026.12.08-f'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
+  const APP_BUILD = '2026.12.08-h'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
   const STORAGE_KEY = 'promo-tracker-items';
   const CHANNELS_KEY = 'promo-tracker-channels';
   const CHANNELS_ENDED_KEY = 'promo-tracker-channels-ended';
@@ -1284,11 +1292,11 @@
   }
   // 선정 결과(선정/미선정/선정대기) 일괄 표시 — 제출완료가 아닌 건은 제출완료로 같이 올림(선정은 제출한 건에만 있는 값)
   function bulkSetSelection(value){
-    let n = 0;
+    let n = 0, promoted = 0;
     selectedIds.forEach(id => {
       const item = items.find(i => i.id === id);
       if(!item) return;
-      if(item.status !== 'submitted'){ applyStatusChoice(item, 'submitted'); item.needsRecheck = false; }
+      if(item.status !== 'submitted'){ applyStatusChoice(item, 'submitted'); item.needsRecheck = false; promoted++; }
       item.selection = value;
       if(value === 'pending') ensureSelectionReminder(item);
       n++;
@@ -1296,7 +1304,7 @@
     persist();
     selectedIds.clear();
     render();
-    showToast(`${n}건 ${value === 'selected' ? '선정' : value === 'rejected' ? '미선정' : '선정대기'}으로 표시했어요`);
+    showToast(`${n}건 ${value === 'selected' ? '선정' : value === 'rejected' ? '미선정' : '선정대기'}으로 표시했어요${promoted ? ` (그중 ${promoted}건은 제출완료로 같이 바꿨어요)` : ''}`);
   }
   function bulkDelete(){
     if(selectedIds.size === 0) return;
@@ -6450,21 +6458,31 @@ JSON 배열만 출력 (예: [{"kind":"promotion","channel":"...","title":"...","
 
       if(selectMode && selectedIds.size > 0){
         html += `
-          <div class="bulk-bar">
-            <span class="bulk-count">${selectedIds.size}건 선택됨</span>
-            <div class="bulk-actions">
-              <button class="bulk-btn bulk-btn-submitted" onclick="App.bulkSetStatus('submitted')">완료</button>
-              <button class="bulk-btn bulk-btn-na" onclick="App.bulkSetStatus('na')">해당없음</button>
-              <button class="bulk-btn bulk-btn-missed" onclick="App.bulkSetStatus('missed')">미제출</button>
-              <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetStatus('pending')">대기중</button>
-              <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetStatus('drafted')" title="제안서는 다 썼고 제출만 남은 상태(마감은 그대로 제출 전으로 집계돼요)">✍️ 작성완료</button>
-              <span class="bulk-sep"></span>
-              <button class="bulk-btn bulk-btn-submitted" onclick="App.bulkSetSelection('selected')" title="제출완료 + 선정됨으로 표시">🎉 선정</button>
-              <button class="bulk-btn bulk-btn-missed" onclick="App.bulkSetSelection('rejected')" title="제출완료 + 미선정으로 표시">미선정</button>
-              <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetSelection('pending')" title="제출완료 + 선정 결과 대기로 표시">⏳ 선정대기</button>
-              <span class="bulk-sep"></span>
-              <button class="bulk-btn bulk-btn-delete" onclick="App.bulkDelete()">🗑 삭제</button>
-              <button class="bulk-btn bulk-btn-clear" onclick="App.clearSelection()">해제</button>
+          <div class="bulk-bar bulk-bar-rows">
+            <div class="bulk-row bulk-row-head">
+              <span class="bulk-count">${selectedIds.size}건 선택됨</span>
+              <div class="bulk-actions">
+                <button class="bulk-btn bulk-btn-delete" onclick="App.bulkDelete()">🗑 삭제</button>
+                <button class="bulk-btn bulk-btn-clear" onclick="App.clearSelection()">해제</button>
+              </div>
+            </div>
+            <div class="bulk-row">
+              <span class="bulk-row-label">제출 상태<small>마감 후 처리 결과</small></span>
+              <div class="bulk-actions">
+                <button class="bulk-btn bulk-btn-submitted" onclick="App.bulkSetStatus('submitted')">제출완료</button>
+                <button class="bulk-btn bulk-btn-na" onclick="App.bulkSetStatus('na')">해당없음</button>
+                <button class="bulk-btn bulk-btn-missed" onclick="App.bulkSetStatus('missed')">미제출</button>
+                <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetStatus('pending')">대기중</button>
+                <button class="bulk-btn bulk-btn-pending" onclick="App.bulkSetStatus('drafted')" title="제안서는 다 썼고 제출만 남은 상태(마감은 그대로 제출 전으로 집계돼요)">✍️ 작성완료</button>
+              </div>
+            </div>
+            <div class="bulk-row">
+              <span class="bulk-row-label">선정 결과<small>제출완료로 같이 표시</small></span>
+              <div class="bulk-actions">
+                <button class="bulk-btn bulk-btn-sel-yes" onclick="App.bulkSetSelection('selected')" title="제출완료 + 선정됨으로 표시">🎉 선정</button>
+                <button class="bulk-btn bulk-btn-sel-no" onclick="App.bulkSetSelection('rejected')" title="제출완료 + 미선정으로 표시">미선정</button>
+                <button class="bulk-btn bulk-btn-sel-wait" onclick="App.bulkSetSelection('pending')" title="제출완료 + 선정 결과 대기로 표시">⏳ 선정대기</button>
+              </div>
             </div>
           </div>
         `;
