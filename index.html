@@ -1025,7 +1025,7 @@
 
 <script>
 (function(){
-  const APP_BUILD = '2026.12.08-e'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
+  const APP_BUILD = '2026.12.08-f'; // 화면에 떠 있는 게 최신 파일인지 확인하는 용도 (⋯ 메뉴 맨 아래에 표시) — 고칠 때마다 올림
   const STORAGE_KEY = 'promo-tracker-items';
   const CHANNELS_KEY = 'promo-tracker-channels';
   const CHANNELS_ENDED_KEY = 'promo-tracker-channels-ended';
@@ -2738,6 +2738,13 @@
       const startStr = t.time || (t.workDate === today ? t.workTime : ''); // 마감 리마인더는 "내가 정한 작성 시간"이 되면 알림
       if(t.done || !startStr) return;
       if(!taskAppliesToDate(t, today)) return;
+      // 프로모션 연결 리마인더(선정확인·지난마감·세팅)는 해결될 때까지 매일 이월되지만, 이월된 날마다 시작 알림까지 띄우면
+      // 이미 지난 일로 계속 알림이 옴 — 만든 날, 내가 정한 작성시간(workDate)이 오늘인 날, 마감 당일에만 알림
+      if(t.linkedItemId){
+        const li = items.find(i => i.id === t.linkedItemId);
+        const fresh = t.createdDate === today || t.workDate === today || (t.linkedType === 'deadline' && li && li.deadline === today);
+        if(!fresh) return;
+      }
       const startMin = timeToMinutes(startStr);
       const leaveMin = startMin === null ? null : Math.max(0, startMin - taskTravelMin(t)); // 이동시간이 있으면 "출발할 시각"에 알려줌
       if(leaveMin === null || leaveMin !== nowMin) return; // 정각에 딱 맞을 때만(분 단위로 한 번씩 체크하니 이 순간 놓치면 그날은 못 알림)
